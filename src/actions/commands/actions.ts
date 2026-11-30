@@ -394,9 +394,9 @@ class DotRepeat extends BaseCommand {
       const count = vimState.recordedState.count || 1;
 
       vimState.recordedState.transformer.addTransformation({
-        type: 'replayRecordedState',
+        type: 'replayActions',
         count,
-        recordedState: globalState.previousFullAction,
+        actions: globalState.previousFullAction.actionsRun,
       });
     } else {
       // No previous action to repeat, so mark this as non-repeatable
@@ -925,6 +925,12 @@ class VisualChangeLine extends BaseCommand {
       vimState,
       start.getLineBegin(),
       end.getLineEnd().getLeftIfEOL(),
+    );
+    // Otherwise the cursor would be wherever the end of the selection maps to after the change,
+    // which is the next line if the selection ended with a line break (e.g. after `$`)
+    vimState.recordedState.transformer.moveCursor(
+      PositionDiff.exactPosition(start.getLineBegin()),
+      this.multicursorIndex,
     );
   }
 }

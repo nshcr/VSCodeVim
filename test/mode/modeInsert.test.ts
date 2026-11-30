@@ -4,9 +4,8 @@ import * as vscode from 'vscode';
 import { getAndUpdateModeHandler } from '../../extension';
 import { Mode } from '../../src/mode/mode';
 import { ModeHandler } from '../../src/mode/modeHandler';
-import { Configuration } from '../testConfiguration';
 import { newTest } from '../testSimplifier';
-import { assertEqualLines, reloadConfiguration, setupWorkspace } from './../testUtils';
+import { assertEqualLines, setConfig, setupWorkspace } from './../testUtils';
 
 suite('Mode Insert', () => {
   let modeHandler: ModeHandler;
@@ -313,7 +312,6 @@ suite('Mode Insert', () => {
     start: ['give me an a|:'],
     keysPressed: 'aa<Esc>4.',
     end: ['give me an a:aaaa|a'],
-    endMode: Mode.Normal,
   });
 
   newTest({
@@ -389,6 +387,54 @@ suite('Mode Insert', () => {
       start: ['|XXX', '123456'],
       keysPressed: 'ye' + 'j2|' + 'i<C-o>p',
       end: ['XXX', '12XXX|3456'],
+      endMode: Mode.Insert,
+    });
+
+    newTest({
+      title: '<C-o>G moves to the last line without leaving a selection',
+      start: ['one', 'tw|o', '  three'],
+      keysPressed: 'i<C-o>G',
+      end: ['one', 'two', '  |three'],
+      endMode: Mode.Insert,
+    });
+
+    newTest({
+      title: '<C-o>gg moves to the first line without leaving a selection',
+      start: ['  one', 'two', 'thr|ee'],
+      keysPressed: 'i<C-o>gg',
+      end: ['  |one', 'two', 'three'],
+      endMode: Mode.Insert,
+    });
+
+    newTest({
+      title: '<C-o>2G moves to line 2 without leaving a selection',
+      start: ['one', 'two', 'thr|ee'],
+      keysPressed: 'i<C-o>2Gx',
+      end: ['one', 'x|two', 'three'],
+      endMode: Mode.Insert,
+    });
+
+    newTest({
+      title: '<C-o>2gg moves to line 2 without leaving a selection',
+      start: ['one', 'two', 'thr|ee'],
+      keysPressed: 'i<C-o>2ggx',
+      end: ['one', 'x|two', 'three'],
+      endMode: Mode.Insert,
+    });
+
+    newTest({
+      title: '<C-o>H and <C-o>L move without leaving a selection',
+      start: ['one', 'tw|o', 'three'],
+      keysPressed: 'i<C-o>L' + 'x' + '<C-o>H' + 'y',
+      end: ['y|one', 'two', 'xthree'],
+      endMode: Mode.Insert,
+    });
+
+    newTest({
+      title: 'Typing after <C-o>G inserts text instead of replacing a selection',
+      start: ['one', 'tw|o', 'three'],
+      keysPressed: 'i<C-o>Gx',
+      end: ['one', 'two', 'x|three'],
       endMode: Mode.Insert,
     });
   });
@@ -479,7 +525,7 @@ suite('Mode Insert', () => {
   });
 
   test('Can handle custom digraph insert', async () => {
-    await reloadConfiguration(new Configuration({ digraphs: { 'R!': ['🚀', [55357, 56960]] } }));
+    await setConfig({ digraphs: { 'R!': ['🚀', [55357, 56960]] } });
     await modeHandler.handleMultipleKeyEvents(['i', '<C-k>', 'R', '!', '<C-k>', '!', 'R']);
     assertEqualLines(['🚀🚀']);
   });

@@ -206,18 +206,6 @@ export class RecordedState {
    */
   public registerKey: string = '';
 
-  public clone(): RecordedState {
-    const res = new RecordedState();
-
-    // TODO: Actual clone.
-
-    res.actionKeys = this.actionKeys.slice(0);
-    res.actionsRun = this.actionsRun.slice(0);
-    res.hasRunOperator = this.hasRunOperator;
-
-    return res;
-  }
-
   public getOperatorState(mode: Mode): 'pending' | 'ready' | undefined {
     const operators = this.operators;
 
@@ -225,7 +213,8 @@ export class RecordedState {
     if (
       operators.length === 0 ||
       this.hasRunOperator ||
-      // TODO: Is this mode check necessary?
+      // Wait until the search/command line is submitted: `/` counts as a motion, so `d/` would
+      // otherwise run immediately, and keys typed there shouldn't use operator-pending remaps.
       mode === Mode.SearchInProgressMode ||
       mode === Mode.CommandlineInProgress
     ) {

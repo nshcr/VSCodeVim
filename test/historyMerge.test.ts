@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 
 import { getAndUpdateModeHandler } from '../extension';
 import { HistoryTracker } from '../src/history/historyTracker';
-import { newTest, newTestWithRemaps } from './testSimplifier';
+import { newTest } from './testSimplifier';
 import { setupWorkspace } from './testUtils';
 
 suite('History step merge', () => {
@@ -18,11 +18,12 @@ suite('History step merge', () => {
     end: ['X|XYABCYABC12'],
   });
 
-  newTestWithRemaps({
+  newTest({
     title: 'redo preserves change and put inside one mapping',
     start: ['|word'],
     remaps: ['nmap X ciw[]<Esc>P'],
-    steps: [{ keysPressed: 'Xu<C-r>', stepResult: { end: ['|[word]'] } }],
+    keysPressed: 'Xu<C-r>',
+    end: ['|[word]'],
   });
 
   type Edit = { offset: number; length?: number; text: string };
