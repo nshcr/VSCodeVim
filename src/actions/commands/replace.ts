@@ -41,22 +41,25 @@ export class ReplaceCharacter extends BaseCommand {
       return;
     }
 
+    // The `tab` command and `insertTextVSCode` act on every selection, so with
+    // multiple cursors only the first cursor to get here queues one
+    const { transformer } = vimState.recordedState;
     if (toReplace === '<tab>') {
-      vimState.recordedState.transformer.delete(new Range(position, endPos));
-      vimState.recordedState.transformer.vscodeCommand('tab');
-      vimState.recordedState.transformer.moveCursor(
-        PositionDiff.offset({ character: -1 }),
-        this.multicursorIndex,
-      );
+      transformer.delete(new Range(position, endPos));
+      if (
+        !transformer.transformations.some((t) => t.type === 'vscodeCommand' && t.command === 'tab')
+      ) {
+        transformer.vscodeCommand('tab');
+      }
+      transformer.moveCursor(PositionDiff.offset({ character: -1 }), this.multicursorIndex);
     } else if (toReplace === '\n') {
       // A newline replacement always inserts exactly one newline (regardless
       // of count prefix) and puts the cursor on the next line.
       // We use `insertTextVSCode` so we get the right indentation
-      vimState.recordedState.transformer.delete(new Range(position, endPos));
-      vimState.recordedState.transformer.addTransformation({
-        type: 'insertTextVSCode',
-        text: '\n',
-      });
+      transformer.delete(new Range(position, endPos));
+      if (!transformer.transformations.some((t) => t.type === 'insertTextVSCode')) {
+        transformer.addTransformation({ type: 'insertTextVSCode', text: '\n' });
+      }
     } else {
       vimState.recordedState.transformer.addTransformation({
         type: 'replaceText',
@@ -346,53 +349,63 @@ class ReplaceInReplaceMode extends BaseCommand {
     }
 
     const char = this.keysPressed[0];
-    const isNewLineOrTab = char === '\n' || char === '<tab>';
+    const { transformer } = vimState.recordedState;
 
     const cursorIdx = this.multicursorIndex ?? 0;
     const selection = vimState.editor.selections.find(
       (native) =>
         native.anchor.isEqual(vimState.cursorStartPosition) && native.active.isEqual(position),
     );
+    if (char === '<tab>') {
+      if (selection && !selection.isEmpty) {
+        // Let native Tab handle the selected range or navigate a snippet placeholder.
+        vimState.modeData.replaceState.resetChanges(cursorIdx);
+      } else {
+        const range = new Range(position, position.getSurrogateAwareRight(vimState.document));
+        transformer.delete(range);
+        vimState.modeData.replaceState.getChanges(cursorIdx).push({
+          before: vimState.document.getText(range),
+          after: char,
+        });
+      }
+      // Tab operates on all selections, including a mixture of carets and typing ranges.
+      if (
+        !transformer.transformations.some((t) => t.type === 'vscodeCommand' && t.command === 'tab')
+      ) {
+        transformer.vscodeCommand('tab');
+      }
+      return;
+    }
+
     if (selection && !selection.isEmpty) {
       // Consume a native typing range once, then resume ordinary character
       // replacement. Starting a new selected range also starts a new BS span.
       vimState.modeData.replaceState.resetChanges(cursorIdx);
-      if (char === '<tab>') {
-        vimState.recordedState.transformer.vscodeCommand('tab');
-      } else {
-        const after = char === '\n' && vimState.document.eol === EndOfLine.CRLF ? '\r\n' : char;
-        vimState.recordedState.transformer.replace(
-          selection,
-          char,
-          PositionDiff.offsetInDocument(selection.isReversed ? after.length : 0),
-        );
-        vimState.modeData.replaceState.getChanges(cursorIdx).push({
-          before: vimState.document.getText(selection),
-          after,
-          replacedSelection: true,
-        });
-      }
+      const after = char === '\n' && vimState.document.eol === EndOfLine.CRLF ? '\r\n' : char;
+      transformer.replace(
+        selection,
+        char,
+        PositionDiff.offsetInDocument(selection.isReversed ? after.length : 0),
+      );
+      vimState.modeData.replaceState.getChanges(cursorIdx).push({
+        before: vimState.document.getText(selection),
+        after,
+        replacedSelection: true,
+      });
       return;
     }
 
     const replaceRange = new Range(position, position.getSurrogateAwareRight(vimState.document));
 
     let before = vimState.document.getText(replaceRange);
-    if (!position.isLineEnd(vimState.document) && !isNewLineOrTab) {
-      vimState.recordedState.transformer.replace(
-        replaceRange,
-        char,
-        PositionDiff.offset({ character: char.length }),
-      );
-    } else if (char === '<tab>') {
-      vimState.recordedState.transformer.delete(replaceRange);
-      vimState.recordedState.transformer.vscodeCommand('tab');
+    if (!position.isLineEnd(vimState.document) && char !== '\n') {
+      transformer.replace(replaceRange, char, PositionDiff.offset({ character: char.length }));
     } else {
-      vimState.recordedState.transformer.insert(position, char);
+      transformer.insert(position, char);
       before = '';
     }
 
-    vimState.modeData.replaceState.getChanges(this.multicursorIndex ?? 0).push({
+    vimState.modeData.replaceState.getChanges(cursorIdx).push({
       before,
       after: char,
     });

@@ -795,11 +795,16 @@ export async function run(): Promise<void> {
         await vscode.commands.executeCommand('type', { text: 'X' });
         await waitFor(() => editor.document.getText() === 'Xbc\nXz');
         await vscode.commands.executeCommand('extension.vim_backspace');
-        await waitFor(() => editor.document.getText() === 'abc\nwxyz');
-        assert.ok(
-          editor.selections.every(
-            (selection) => selection.isEmpty && selection.active.character === 0,
-          ),
+        // VS Code can deliver the restored selections after the document change.
+        await waitFor(
+          () =>
+            editor.document.getText() === 'abc\nwxyz' &&
+            editor.selections.length === 2 &&
+            [0, 1].every((line) =>
+              editor.selections.some((selection) =>
+                selection.isEqual(new vscode.Selection(line, 0, line, 0)),
+              ),
+            ),
         );
       },
     ),

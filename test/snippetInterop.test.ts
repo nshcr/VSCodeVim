@@ -11,6 +11,7 @@ suite('Snippet input interoperability', () => {
   let modeHandler: ModeHandler;
   let editor: vscode.TextEditor;
   let trace: unknown[];
+  let reportedSelections: readonly vscode.Selection[];
   let selectionListener: vscode.Disposable | undefined;
 
   const record = (
@@ -45,6 +46,28 @@ suite('Snippet input interoperability', () => {
     record(name);
   };
 
+  const waitFor = async (condition: () => boolean, label: string): Promise<void> => {
+    const deadline = Date.now() + 1_000;
+    while (!condition() && Date.now() < deadline) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(condition(), record(label));
+  };
+
+  const setNativeSelections = async (selections: vscode.Selection[]): Promise<void> => {
+    // The setter updates the extension host before VS Code acknowledges the selection.
+    // Wait for that event so pending editor updates cannot replace the fixture.
+    editor.selections = selections;
+    await waitFor(
+      () =>
+        reportedSelections.length === selections.length &&
+        reportedSelections.every((selection, index) => selection.isEqual(selections[index])),
+      'native selections applied',
+    );
+    await settle();
+    modeHandler.syncCursors();
+  };
+
   const insertSnippet = async (snippet: string): Promise<void> => {
     assert.ok(await editor.insertSnippet(new vscode.SnippetString(snippet)));
     await settle();
@@ -58,8 +81,10 @@ suite('Snippet input interoperability', () => {
     modeHandler = (await getAndUpdateModeHandler())!;
     modeHandler.syncCursors();
     trace = [];
+    reportedSelections = [];
     selectionListener = vscode.window.onDidChangeTextEditorSelection((event) => {
       if (event.textEditor.document === editor.document) {
+        reportedSelections = event.selections;
         record('selection change', event.kind, event.selections);
       }
     });
@@ -188,9 +213,9 @@ suite('Snippet input interoperability', () => {
     await command('extension.vim_escape');
     assert.strictEqual(modeHandler.vimState.currentMode, Mode.Normal, record('after Escape'));
     await command('type', { text: 'h' });
-    assert.strictEqual(editor.selection.active.character, 8, record('after h'));
+    await waitFor(() => editor.selection.active.character === 8, 'after h');
     await command('type', { text: 'l' });
-    assert.strictEqual(editor.selection.active.character, 9, record('after l'));
+    await waitFor(() => editor.selection.active.character === 9, 'after l');
     await command('type', { text: 'i' });
     await command('type', { text: 'X' });
     await command('extension.vim_escape');
@@ -461,6 +486,21 @@ suite('Snippet input interoperability', () => {
     assert.strictEqual(modeHandler.vimState.currentMode, Mode.Replace, record('after Backspace'));
   });
 
+  test('Replace Tab acts once across native selections and plain cursors', async () => {
+    await command('extension.vim_escape');
+    assert.ok(await editor.edit((edit) => edit.insert(new vscode.Position(0, 0), 'abc\ndef\nghi')));
+    editor.options.insertSpaces = false;
+    await command('type', { text: 'R' });
+    await setNativeSelections([
+      new vscode.Selection(0, 1, 0, 1),
+      new vscode.Selection(1, 1, 1, 2),
+      new vscode.Selection(2, 1, 2, 3),
+    ]);
+    await command('extension.vim_tab');
+    assertEqualLines(['a\tc', 'd\tf', 'g\t']);
+    assert.strictEqual(modeHandler.vimState.currentMode, Mode.Replace, record('after Replace Tab'));
+  });
+
   for (const eol of [vscode.EndOfLine.LF, vscode.EndOfLine.CRLF]) {
     test(`a multiline native Replace range with ${eol === vscode.EndOfLine.LF ? 'LF' : 'CRLF'} is restored by one Backspace`, async () => {
       assert.ok(await editor.edit((builder) => builder.setEndOfLine(eol)));
@@ -499,9 +539,10 @@ suite('Snippet input interoperability', () => {
     await command('type', { text: 'alpha MIDDLE tail' });
     await command('extension.vim_escape');
     await command('type', { text: '0R' });
-    editor.selections = [new vscode.Selection(0, 12, 0, 6), new vscode.Selection(0, 0, 0, 5)];
-    await settle();
-    modeHandler.syncCursors();
+    await setNativeSelections([
+      new vscode.Selection(0, 12, 0, 6),
+      new vscode.Selection(0, 0, 0, 5),
+    ]);
     assert.ok(editor.selections[0].isReversed, record('reversed primary selection'));
     assert.deepStrictEqual(
       editor.selections.map((selection) => editor.document.getText(selection)),
@@ -547,9 +588,7 @@ suite('Snippet input interoperability', () => {
     await command('type', { text: 'abc\nwxyz' });
     await command('extension.vim_escape');
     await command('type', { text: '0R' });
-    editor.selections = [new vscode.Selection(1, 0, 1, 3), new vscode.Selection(0, 0, 0, 0)];
-    await settle();
-    modeHandler.syncCursors();
+    await setNativeSelections([new vscode.Selection(1, 0, 1, 3), new vscode.Selection(0, 0, 0, 0)]);
     assert.strictEqual(
       modeHandler.vimState.currentMode,
       Mode.Replace,
@@ -588,9 +627,7 @@ suite('Snippet input interoperability', () => {
     await command('type', { text: '0R' });
     // Native non-mouse selections retain Replace; the next input consumes the
     // selected range once, independently of its direction or UTF-16 length.
-    editor.selection = new vscode.Selection(0, 5, 0, 1);
-    await settle();
-    modeHandler.syncCursors();
+    await setNativeSelections([new vscode.Selection(0, 5, 0, 1)]);
     assert.strictEqual(modeHandler.vimState.currentMode, Mode.Replace, record('reverse selection'));
     assert.strictEqual(editor.document.getText(editor.selection), '😀e\u0301');
     await command('type', { text: '🧪' });

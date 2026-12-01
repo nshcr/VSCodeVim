@@ -43,7 +43,7 @@ import {
   InsertPreviousText,
   TypeInInsertMode,
 } from './../actions/commands/insert';
-import { earlierOf, laterOf, sorted } from './../common/motion/position';
+import { earlierOf, laterOf } from './../common/motion/position';
 import { ForceStopRemappingError, VimError } from './../error';
 import { Register, RegisterMode } from './../register/register';
 import { RecordedState } from './../state/recordedState';
@@ -683,7 +683,6 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
       // action objects already shared with a macro or a completed insertion.
       const insertion = new RecordedState();
       insertion.actionsRun = [new Insert()];
-      insertion.isInsertion = true;
       const pendingChanges = insertModeData.contentChanges;
       if (pendingChanges.length > 0) {
         // Keep ordinary edits delivered after the native snapshot.
@@ -748,7 +747,7 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
       if (lastAction instanceof DocumentContentChangeAction) {
         if (!(action instanceof ExitInsertMode)) {
           // TODO: this includes things like <BS>, which it shouldn't
-          lastAction.keysPressed.push(key);
+          lastAction.keysPressed = [...lastAction.keysPressed, key];
         }
 
         if (actionCanBeMergedWithDocumentChange) {
@@ -775,7 +774,7 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
           const newContentChange = new DocumentContentChangeAction(
             this.vimState.cursorStopPosition,
           );
-          newContentChange.keysPressed.push(key);
+          newContentChange.keysPressed = [key];
           recordedState.actionsRun.push(newContentChange);
           actionToRecord = newContentChange;
         } else {
@@ -793,10 +792,6 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
     }
 
     await this.runAction(recordedState, action);
-
-    if (this.vimState.currentMode === Mode.Insert) {
-      recordedState.isInsertion = true;
-    }
 
     // Update view
     this.updateView();
@@ -918,7 +913,7 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
     ) {
       globalState.previousFullAction = _.cloneDeep(this.vimState.recordedState);
 
-      if (recordedState.isInsertion) {
+      if (prevMode === Mode.Insert) {
         Register.setReadonlyRegister('.', recordedState);
       }
     }
@@ -1229,7 +1224,7 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
       // Increment numbered registers "1 to "9.
       const keyPressed = Number(actions[0].keysPressed[1]);
       if (!isNaN(keyPressed) && keyPressed > 0 && keyPressed < 9) {
-        actions[0].keysPressed[1] = String(keyPressed + 1);
+        actions[0].keysPressed = [actions[0].keysPressed[0], String(keyPressed + 1)];
       }
     }
     for (let j = 0; j < transformation.count; j++) {
@@ -1390,8 +1385,13 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
             break;
 
           case Mode.VisualLine:
-            [start, stop] = sorted(start, stop);
-            selections.push(new vscode.Selection(start.getLineBegin(), stop.getLineEnd()));
+            // Keep the selection's direction, so VS Code's cursor (the selection's active end) is
+            // on the line the Vim cursor is on, e.g. after `o`
+            selections.push(
+              start.isBeforeOrEqual(stop)
+                ? new vscode.Selection(start.getLineBegin(), stop.getLineEnd())
+                : new vscode.Selection(start.getLineEnd(), stop.getLineBegin()),
+            );
             break;
 
           case Mode.VisualBlock:

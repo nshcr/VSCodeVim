@@ -16,7 +16,7 @@ suite('Unicode Insert input', () => {
   };
 
   setup(async () => {
-    await setupWorkspace({ fileContent: ['abc', 'def'] });
+    await setupWorkspace({ fileContent: ['abc', 'def'], config: { useCtrlKeys: true } });
     vscode.window.activeTextEditor!.selections = [new vscode.Selection(0, 0, 0, 0)];
     mh = (await getAndUpdateModeHandler())!;
     mh.syncCursors();
