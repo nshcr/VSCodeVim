@@ -3,10 +3,13 @@ import Mocha from 'mocha';
 import * as vscode from 'vscode';
 
 // Exercise the bundled extension through VS Code commands, without importing source modules.
-const waitFor = async (condition: () => boolean): Promise<void> => {
+const waitFor = async (
+  condition: () => boolean,
+  message = 'Timed out waiting for the bundled extension',
+): Promise<void> => {
   const deadline = Date.now() + 3000;
   while (!condition()) {
-    assert.ok(Date.now() < deadline, 'Timed out waiting for the bundled extension');
+    assert.ok(Date.now() < deadline, message);
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 };
@@ -501,24 +504,35 @@ export async function run(): Promise<void> {
 
   mocha.suite.addTest(
     new Mocha.Test('Production bundle: current-word search escapes punctuation once', async () => {
-      const config = vscode.workspace.getConfiguration('vim');
-      const previous = config.inspect('iskeyword')?.globalValue;
+      const text = 'foo.bar foo fooXbar foo.bar foo.bar';
+      const editor = await openEditor(text);
+      const config = vscode.workspace.getConfiguration('editor', editor.document.uri);
+      const previous = config.inspect<string>('wordSeparators')?.globalValue;
       try {
-        const separators = (
-          config.get<string>('iskeyword') ??
-          vscode.workspace.getConfiguration('editor').get<string>('wordSeparators')!
-        ).replace(/[.$]/g, '');
-        await config.update('iskeyword', separators, vscode.ConfigurationTarget.Global);
-        const editor = await openEditor('foo.bar fooXbar foo.bar foo.bar');
+        const separators = config.get<string>('wordSeparators')!.replaceAll('.', '');
+        await config.update('wordSeparators', separators, vscode.ConfigurationTarget.Global);
+        for (const key of ['v', 'i', 'w']) {
+          await vscode.commands.executeCommand('type', { text: key });
+        }
+        await waitFor(
+          () => editor.document.getText(editor.selection) === 'foo.bar',
+          'Expected viw to select the entire dotted word',
+        );
+        await vscode.commands.executeCommand('extension.vim_escape');
+        await vscode.commands.executeCommand('type', { text: '0' });
+        await waitFor(() => editor.selection.isEqual(new vscode.Selection(0, 0, 0, 0)));
         await vscode.commands.executeCommand('type', { text: '*' });
-        await waitFor(() => editor.selection.active.character === 16);
+        await waitFor(
+          () => editor.selection.active.character === 20,
+          'Expected * to skip foo and fooXbar and move to the next literal foo.bar',
+        );
         await vscode.commands.executeCommand('type', { text: 'n' });
-        await waitFor(() => editor.selection.active.character === 24);
+        await waitFor(() => editor.selection.active.character === 28);
         await vscode.commands.executeCommand('type', { text: 'N' });
-        await waitFor(() => editor.selection.active.character === 16);
-        assert.strictEqual(editor.document.getText(), 'foo.bar fooXbar foo.bar foo.bar');
+        await waitFor(() => editor.selection.active.character === 20);
+        assert.strictEqual(editor.document.getText(), text);
       } finally {
-        await config.update('iskeyword', previous, vscode.ConfigurationTarget.Global);
+        await config.update('wordSeparators', previous, vscode.ConfigurationTarget.Global);
       }
     }),
   );

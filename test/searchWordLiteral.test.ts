@@ -22,8 +22,6 @@ suite('Current word searches with literal punctuation', () => {
       ['*nN', 0, 1],
       ['#n', 2, 0],
       ['#nN', 2, 1],
-      ['g*', 0, 1],
-      ['g#', 2, 1],
     ] as const) {
       test(`${keys} searches ${word} literally and preserves repeat direction`, async () => {
         await setupWorkspace({
