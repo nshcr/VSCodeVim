@@ -12,6 +12,7 @@ pnpm-workspace.yaml
 src/**
 build/**
 test/**
+testing/**
 typings/**
 out/**
 dist/*.map
