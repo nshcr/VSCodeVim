@@ -215,6 +215,15 @@ const testConfigs: esbuild.BuildOptions[] = [
   },
   {
     ...common,
+    entryPoints: ['test/production/index.ts'],
+    outfile: 'out/test-production.js',
+    platform: 'node',
+    packages: 'external',
+    minify: false,
+    metafile: false,
+  },
+  {
+    ...common,
     entryPoints: ['test/runTest.ts'],
     outfile: 'out/runTest.js',
     platform: 'node',

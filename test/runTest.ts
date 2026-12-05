@@ -41,6 +41,7 @@ async function writeCoverageReport() {
 }
 
 async function main() {
+  const production = process.argv.includes('--production');
   if (coverage) {
     fs.rmSync(coverageDir, { recursive: true, force: true });
   }
@@ -49,13 +50,12 @@ async function main() {
   try {
     // The folder containing the Extension Manifest package.json
     // Passed to `--extensionDevelopmentPath`
-    // This is out/ (where this script is built to), not the repo root, so VS Code loads the test
-    // bundle as the extension rather than dist/extension.js
-    const extensionDevelopmentPath = __dirname;
+    // Normal tests share module state with the extension in out/. Production tests load dist/ via
+    // the repository manifest and use a separate runner so they exercise the packaged code.
+    const extensionDevelopmentPath = production ? path.resolve(__dirname, '..') : __dirname;
 
-    // The path to the extension test runner script, which is the same bundle
-    // Passed to --extensionTestsPath
-    const extensionTestsPath = path.resolve(__dirname, 'test');
+    // The path to the extension test runner passed to --extensionTestsPath.
+    const extensionTestsPath = path.resolve(__dirname, production ? 'test-production' : 'test');
 
     // Write the settings before VS Code starts, since some of them only take effect at startup.
     // This replaces the settings of earlier runs, so none of them carry over.
