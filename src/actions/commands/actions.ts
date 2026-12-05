@@ -532,7 +532,7 @@ class ActionDeleteChar extends BaseCommand {
     await new operator.DeleteOperator(this.multicursorIndex).run(
       vimState,
       vimState.cursor.stop,
-      vimState.cursor.stop.getRight(timesToRepeat - 1).getLeftIfEOL(),
+      vimState.cursor.stop.getSurrogateAwareRight(vimState.document, timesToRepeat).getLeft(),
     );
 
     await vimState.setCurrentMode(Mode.Normal);
@@ -580,7 +580,7 @@ class ActionDeleteLastChar extends BaseCommand {
 
     await new operator.DeleteOperator(this.multicursorIndex).run(
       vimState,
-      vimState.cursor.stop.getLeft(timesToRepeat),
+      vimState.cursor.stop.getSurrogateAwareLeft(vimState.document, timesToRepeat),
       vimState.cursor.stop.getLeft(),
     );
   }

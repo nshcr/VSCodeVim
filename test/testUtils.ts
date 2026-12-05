@@ -254,13 +254,14 @@ function syncEditorOptions(editor: vscode.TextEditor): void {
 /**
  * Gets a suite ready to run: one file editor showing `fileContent`, the configuration from
  * `setConfig(config)`, and no `ModeHandler`s. Reuses the active editor when it's the only tab and
- * has the right file extension, since opening a file is slow.
+ * has the right file extension, unless the test needs a fresh document and native undo history.
  */
 export async function setupWorkspace(
   args: {
     config?: Partial<IConfiguration>;
     fileExtension?: string;
     fileContent?: string[];
+    forceNewFile?: boolean;
   } = {},
 ): Promise<void> {
   await ExCommandLine.loadHistory(new TestExtensionContext());
@@ -271,6 +272,7 @@ export async function setupWorkspace(
     0,
   );
   if (
+    args.forceNewFile ||
     editor === undefined ||
     editor.document.isUntitled ||
     // Tabs left behind by earlier tests would show up once this editor closes
