@@ -190,6 +190,9 @@ export class ExitInsertMode extends BaseCommand {
     const position = vimState.cursor.stop;
     void vscode.commands.executeCommand('closeParameterHints');
     void vscode.commands.executeCommand('editor.action.inlineSuggest.hide');
+    if (!vimState.returnToInsertAfterCommand) {
+      await vscode.commands.executeCommand('leaveSnippet');
+    }
 
     const previousCharacterLength = Math.max(
       1,
