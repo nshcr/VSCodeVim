@@ -185,12 +185,14 @@ export async function activate(context: vscode.ExtensionContext, handleLocal: bo
       }
     }
 
-    const modeData = ModeHandlerMap.get(event.document.uri)?.vimState.modeData;
-    // Change from VSCode editor should set document.isDirty to true but they initially don't!
-    // There is a timing issue in VSCode codebase between when the isDirty flag is set and
-    // when registered callbacks are fired. https://github.com/Microsoft/vscode/issues/11339
-    if (modeData?.mode === Mode.Insert) {
-      modeData.contentChanges.push(...event.contentChanges);
+    const vimState = ModeHandlerMap.get(event.document.uri)?.vimState;
+    if (!vimState) {
+      return;
+    }
+
+    const nativeHistoryChange = vimState.historyTracker.recordNativeHistoryChange(event);
+    if (vimState.modeData.mode === Mode.Insert && !nativeHistoryChange) {
+      vimState.modeData.contentChanges.push(...event.contentChanges);
     }
   });
 
