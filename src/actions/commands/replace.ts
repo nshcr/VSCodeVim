@@ -5,6 +5,7 @@ import { DotCommandStatus, Mode, visualBlockBounds } from '../../mode/mode';
 import { ModeDataFor } from '../../mode/modeData';
 import { VimState } from '../../state/vimState';
 import { TextEditor } from '../../textEditor';
+import { previousVimCharacterIndex, splitVimCharacters } from '../../util/unicode';
 import { BaseCommand, RegisterAction } from '../base';
 import { BaseMovement } from '../baseMotion';
 import { MoveDown, MoveLeft, MoveRight, MoveUp } from '../motion';
@@ -29,13 +30,15 @@ export class ReplaceCharacter extends BaseCommand {
       return;
     }
 
-    const endPos = vimState.cursor.stop.getSurrogateAwareRight(vimState.document, timesToRepeat);
+    const position = vimState.cursor.stop;
+    const endPos = position.getSurrogateAwareRight(vimState.document, timesToRepeat);
 
     // Refuse if fewer than `timesToRepeat` characters remain on the line.
-    // `endPos` is codepoint-aware, so count codepoints (not UTF-16 code units)
-    // in the spanned range — a surrogate pair counts as a single character.
-    const line = vimState.document.lineAt(vimState.cursor.stop).text;
-    if ([...line.slice(vimState.cursor.stop.character, endPos.character)].length < timesToRepeat) {
+    // Count Vim editing characters, including any composing suffixes.
+    const line = vimState.document.lineAt(position).text;
+    if (
+      splitVimCharacters(line.slice(position.character, endPos.character)).length < timesToRepeat
+    ) {
       return;
     }
 
@@ -62,8 +65,8 @@ export class ReplaceCharacter extends BaseCommand {
       vimState.recordedState.transformer.addTransformation({
         type: 'replaceText',
         text: toReplace.repeat(timesToRepeat),
-        range: new Range(vimState.cursor.stop, endPos),
-        diff: PositionDiff.offset({ character: timesToRepeat - 1 }),
+        range: new Range(position, endPos),
+        diff: PositionDiff.offset({ character: toReplace.length * (timesToRepeat - 1) }),
         manuallySetCursorPositions:
           vimState.dotCommandStatus === DotCommandStatus.Executing ? true : undefined,
       });
@@ -203,6 +206,7 @@ class ExitReplaceMode extends BaseCommand {
       throw new Error(`Unexpected mode ${vimState.modeData.mode} in ExitReplaceMode`);
     }
 
+    const position = vimState.cursor.stop;
     const timesToRepeat = vimState.modeData.replaceState.timesToRepeat;
 
     const cursorIdx = this.multicursorIndex ?? 0;
@@ -214,12 +218,29 @@ class ExitReplaceMode extends BaseCommand {
         .map((change) => change.after)
         .join('')
         .repeat(timesToRepeat - 1);
-      vimState.recordedState.transformer.replace(
-        new Range(vimState.cursor.stop, vimState.cursor.stop.getRight(newText.length)),
-        newText,
+      const range = new Range(
+        position,
+        position.getSurrogateAwareRight(vimState.document, [...newText].length),
       );
+      const lastLine = newText.split('\n').at(-1)!;
+      const lastCharacterLength =
+        lastLine.length - previousVimCharacterIndex(lastLine, lastLine.length);
+      const prefix = newText.slice(0, newText.length - lastCharacterLength).split('\n');
+      // An insertion at EOL moves the native selection to its end. A replacement
+      // leaves it at the start; both must finish on the last replayed Vim character.
+      const diff = range.isEmpty
+        ? PositionDiff.offset({ character: -lastCharacterLength })
+        : prefix.length === 1
+          ? PositionDiff.offset({ character: prefix[0].length })
+          : PositionDiff.exactCharacter({
+              lineOffset: prefix.length - 1,
+              character: prefix.at(-1)!.length,
+            });
+      vimState.recordedState.transformer.replace(range, newText, diff);
     } else {
-      vimState.cursorStopPosition = vimState.cursorStopPosition.getLeft();
+      vimState.cursorStopPosition = vimState.cursorStopPosition.getSurrogateAwareLeft(
+        vimState.document,
+      );
     }
 
     if (this.multicursorIndex === vimState.cursors.length - 1) {
@@ -254,7 +275,9 @@ class BackspaceInReplaceMode extends BaseCommand {
 
     if (changes.length === 0) {
       // If you backspace before the beginning of where you started to replace, just move the cursor back.
-      const newPosition = position.getLeftThroughLineBreaks();
+      const newPosition = position.isLineBeginning()
+        ? position.getLeftThroughLineBreaks()
+        : position.getSurrogateAwareLeft(vimState.document);
 
       vimState.modeData.replaceState.resetChanges(cursorIdx);
 
@@ -262,16 +285,17 @@ class BackspaceInReplaceMode extends BaseCommand {
       vimState.cursorStartPosition = newPosition;
     } else {
       const { before } = changes.pop()!;
+      const start = position.isLineBeginning()
+        ? position.getLeftThroughLineBreaks()
+        : position.getSurrogateAwareLeft(vimState.document);
       if (before === '') {
         // We've gone beyond the originally existing text; just backspace.
-        vimState.recordedState.transformer.delete(
-          new Range(position.getLeftThroughLineBreaks(), position),
-        );
+        vimState.recordedState.transformer.delete(new Range(start, position));
       } else {
         vimState.recordedState.transformer.replace(
-          new Range(position.getLeft(), position),
+          new Range(start, position),
           before,
-          PositionDiff.offset({ character: -1 }),
+          PositionDiff.offset({ character: -before.length }),
         );
       }
     }
@@ -302,14 +326,17 @@ class ReplaceInReplaceMode extends BaseCommand {
     const char = this.keysPressed[0];
     const isNewLineOrTab = char === '\n' || char === '<tab>';
 
-    const replaceRange = new Range(vimState.cursor.stop, vimState.cursor.stop.getRight());
+    const replaceRange = new Range(
+      vimState.cursor.stop,
+      vimState.cursor.stop.getSurrogateAwareRight(vimState.document),
+    );
 
     let before = vimState.document.getText(replaceRange);
     if (!vimState.cursor.stop.isLineEnd(vimState.document) && !isNewLineOrTab) {
       vimState.recordedState.transformer.replace(
         replaceRange,
         char,
-        PositionDiff.offset({ character: 1 }),
+        PositionDiff.offset({ character: char.length }),
       );
     } else if (char === '<tab>') {
       const { transformer } = vimState.recordedState;

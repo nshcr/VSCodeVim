@@ -128,19 +128,7 @@ export async function executeTransformations(
     switch (transformation.type) {
       case 'insertTextVSCode': {
         const { editor } = vimState;
-        if (transformation.text.length === 1) {
-          // Typing it at every selection lets VS Code apply auto-closing
-          // brackets, snippets, etc. at each cursor
-          await TextEditor.insert(editor, transformation.text);
-        } else {
-          // Longer text (e.g. a surrogate pair) is inserted without VS Code's
-          // typing behavior, which would auto-close a "(" inside it
-          await editor.edit((builder) => {
-            for (const sel of editor.selections) {
-              builder.replace(sel, transformation.text);
-            }
-          });
-        }
+        await TextEditor.insert(editor, transformation.text);
         vimState.cursors.set(editor.selections.map((sel) => Cursor.fromSelection(sel)));
         break;
       }
