@@ -87,10 +87,8 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
 
   public internalSelectionsTracker = new InternalSelectionsTracker();
 
-  /**
-   * Was the previous mouse click past EOL
-   */
-  private lastClickWasPastEol: boolean = false;
+  /** Anchor VS Code may use for a drag after we moved an EOL click onto the last character. */
+  private clampedMouseAnchor?: Position;
 
   /** Whether a word highlight trigger is on its way to VS Code, and whether to send another after it */
   private readonly wordHighlight = { sending: false, again: false };
@@ -205,6 +203,8 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
       // would rewind Vim's cursor or restore an obsolete placeholder selection.
       return;
     }
+    const clampedAnchor = this.clampedMouseAnchor;
+    this.clampedMouseAnchor = undefined;
     const selection = e.selections[0];
     Logger.debug(
       `Selection change: ${selection.anchor.toString()}, ${selection.active}, SelectionsLength: ${
@@ -370,21 +370,25 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
     if (selection) {
       let newPosition = selection.active;
 
-      // Only check on a click, not a full selection (to prevent clicking past EOL)
-      if (newPosition.character >= newPosition.getLineEnd().character && selection.isEmpty) {
-        if (this.vimState.currentMode !== Mode.Insert) {
-          this.lastClickWasPastEol = true;
+      const dragFromEol = clampedAnchor?.isEqual(selection.anchor) && !selection.isEmpty;
+      // A slight pointer movement in the trailing whitespace can select exactly
+      // the character we just moved onto. The pointer is still at the same EOL.
+      if (dragFromEol && newPosition.isEqual(selection.anchor.getLineEnd())) {
+        this.clampedMouseAnchor = clampedAnchor;
+        return this.updateView({ drawSelection: true, revealRange: false });
+      }
 
-          // This prevents you from mouse clicking past the EOL
-          newPosition = newPosition.withColumn(Math.max(newPosition.getLineEnd().character - 1, 0));
-
-          // Switch back to normal mode since it was a click not a selection
-          await this.setCurrentMode(Mode.Normal);
-
-          toDraw = true;
+      if (
+        selection.isEmpty &&
+        this.vimState.currentMode !== Mode.Insert &&
+        newPosition.isLineEnd(this.vimState.document)
+      ) {
+        newPosition = newPosition.getSurrogateAwareLeft(this.vimState.document);
+        if (!newPosition.isEqual(selection.active)) {
+          this.clampedMouseAnchor = newPosition;
         }
-      } else if (selection.isEmpty) {
-        this.lastClickWasPastEol = false;
+        await this.setCurrentMode(Mode.Normal);
+        toDraw = true;
       }
 
       this.vimState.cursorStopPosition = newPosition;
@@ -411,12 +415,13 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
           this.vimState.cursorStartPosition = this.vimState.cursorStartPosition.getLeft();
         }
 
-        // If we prevented from clicking past eol but it is part of this selection, include the last char
-        if (this.lastClickWasPastEol) {
-          const newStart = new Position(selection.anchor.line, selection.anchor.character + 1);
-          this.vimState.editor.selection = new vscode.Selection(newStart, selection.active);
+        // Restore the original anchor for a real drag from the trailing whitespace.
+        if (dragFromEol) {
+          this.vimState.editor.selection = new vscode.Selection(
+            selection.anchor.getLineEnd(),
+            selection.active,
+          );
           this.vimState.cursorStartPosition = selectionStart;
-          this.lastClickWasPastEol = false;
         }
 
         if (
@@ -457,6 +462,7 @@ export class ModeHandler implements vscode.Disposable, IModeHandler {
   }
 
   private async handleKeyEventLangmapped(key: string): Promise<void> {
+    this.clampedMouseAnchor = undefined;
     if (this.remapState.forceStopRecursiveRemapping) {
       return;
     }
